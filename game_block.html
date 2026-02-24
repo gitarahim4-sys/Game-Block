@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Block Puzzle Master - Kreativitas & Klasik</title>
+    <style>
+        :root {
+            --bg-color: #0f172a; /* Biru Tua Deep */
+            --board-color: #1e293b;
+            --grid-line: #334155;
+            --text-color: #f8fafc;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        h1 { margin: 0; font-size: 2.5rem; color: #38bdf8; text-shadow: 0 0 10px rgba(56,189,248,0.5); }
+        .score-container { font-size: 1.5rem; margin-top: 5px; font-weight: bold; }
+
+        /* Papan Permainan */
+        #game-board {
+            display: grid;
+            grid-template-columns: repeat(8, 45px);
+            grid-template-rows: repeat(8, 45px);
+            gap: 4px;
+            background-color: var(--board-color);
+            padding: 10px;
+            border-radius: 8px;
+            border: 4px solid #334155;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+        }
+
+        .cell {
+            width: 45px;
+            height: 45px;
+            background-color: rgba(255, 255, 255, 0.05);
+            border-radius: 4px;
+            transition: background 0.2s;
+        }
+
+        .cell.filled { border: 1px solid rgba(255,255,255,0.2); }
+
+        /* Area Bidak yang Muncul */
+        #pieces-container {
+            display: flex;
+            justify-content: center;
+            gap: 30px;
+            margin-top: 40px;
+            height: 120px;
+        }
+
+        .piece {
+            display: grid;
+            gap: 2px;
+            cursor: grab;
+            transition: transform 0.2s;
+        }
+
+        .piece:active { cursor: grabbing; transform: scale(1.1); }
+
+        /* Warna Balok Kontras */
+        .color-1 { background-color: #ef4444; box-shadow: inset 0 0 10px #7f1d1d; } /* Merah */
+        .color-2 { background-color: #22c55e; box-shadow: inset 0 0 10px #14532d; } /* Hijau */
+        .color-3 { background-color: #eab308; box-shadow: inset 0 0 10px #713f12; } /* Kuning */
+        .color-4 { background-color: #a855f7; box-shadow: inset 0 0 10px #581c87; } /* Ungu */
+        .color-5 { background-color: #06b6d4; box-shadow: inset 0 0 10px #164e63; } /* Biru Muda */
+
+        .overlay {
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0,0,0,0.85);
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 100;
+        }
+
+        button {
+            padding: 12px 30px;
+            font-size: 1.2rem;
+            background: #38bdf8;
+            border: none;
+            border-radius: 50px;
+            color: #0f172a;
+            font-weight: bold;
+            cursor: pointer;
+            margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <h1>BLOCK MASTER</h1>
+        <div class="score-container">Skor: <span id="score">0</span></div>
+    </div>
+
+    <div id="game-board"></div>
+
+    <div id="pieces-container"></div>
+
+    <div id="game-over" class="overlay">
+        <h2>Game Over!</h2>
+        <p id="final-score"></p>
+        <button onclick="resetGame()">Main Lagi</button>
+    </div>
+
+    <script>
+        const BOARD_SIZE = 8;
+        const boardElement = document.getElementById('game-board');
+        const piecesContainer = document.getElementById('pieces-container');
+        const scoreElement = document.getElementById('score');
+        
+        let score = 0;
+        let board = Array(BOARD_SIZE).fill().map(() => Array(BOARD_SIZE).fill(0));
+        
+        // Suara Efek Sederhana (Synthesized)
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        function playSound(freq, type, duration) {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        }
+
+        // Inisialisasi Papan
+        function initBoard() {
+            boardElement.innerHTML = '';
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    const cell = document.createElement('div');
+                    cell.classList.add('cell');
+                    cell.dataset.row = r;
+                    cell.dataset.col = c;
+                    boardElement.appendChild(cell);
+                }
+            }
+        }
+
+        // Definisi Bentuk Balok
+        const SHAPES = [
+            [[1,1], [1,1]], // Kotak
+            [[1,1,1,1]],    // Garis
+            [[1,0], [1,0], [1,1]], // L
+            [[1,1,1], [0,1,0]],    // T
+            [[1,1,0], [0,1,1]]     // Z
+        ];
+
+        function createPiece() {
+            const shapeIdx = Math.floor(Math.random() * SHAPES.length);
+            const colorIdx = Math.floor(Math.random() * 5) + 1;
+            const shape = SHAPES[shapeIdx];
+            
+            const pieceDiv = document.createElement('div');
+            pieceDiv.classList.add('piece');
+            pieceDiv.draggable = true;
+            pieceDiv.style.gridTemplateColumns = `repeat(${shape[0].length}, 30px)`;
+
+            shape.forEach((row, r) => {
+                row.forEach((cell, c) => {
+                    const block = document.createElement('div');
+                    block.style.width = '30px';
+                    block.style.height = '30px';
+                    if (cell) {
+                        block.classList.add(`color-${colorIdx}`);
+                        block.classList.add('filled');
+                    }
+                    pieceDiv.appendChild(block);
+                });
+            });
+
+            pieceDiv.addEventListener('dragstart', (e) => {
+                e.dataTransfer.setData('pieceData', JSON.stringify({shape, colorIdx}));
+                setTimeout(() => pieceDiv.style.visibility = 'hidden', 0);
+            });
+
+            pieceDiv.addEventListener('dragend', () => {
+                pieceDiv.style.visibility = 'visible';
+            });
+
+            return pieceDiv;
+        }
+
+        function spawnPieces() {
+            piecesContainer.innerHTML = '';
+            for (let i = 0; i < 3; i++) {
+                piecesContainer.appendChild(createPiece());
+            }
+        }
+
+        // Logika Drop
+        boardElement.addEventListener('dragover', (e) => e.preventDefault());
+
+        boardElement.addEventListener('drop', (e) => {
+            e.preventDefault();
+            const data = JSON.parse(e.dataTransfer.getData('pieceData'));
+            const target = e.target;
+            if (!target.classList.contains('cell')) return;
+
+            const startR = parseInt(target.dataset.row);
+            const startC = parseInt(target.dataset.col);
+
+            if (canPlace(data.shape, startR, startC)) {
+                placePiece(data.shape, startR, startC, data.colorIdx);
+                playSound(440, 'sine', 0.1);
+                checkLines();
+                
+                // Hapus bidak yang ditaruh dari container
+                const draggedPiece = document.querySelector('.piece[style*="hidden"]');
+                if (draggedPiece) draggedPiece.remove();
+                
+                if (piecesContainer.children.length === 0) spawnPieces();
+                if (isGameOver()) showGameOver();
+            }
+        });
+
+        function canPlace(shape, startR, startC) {
+            for (let r = 0; r < shape.length; r++) {
+                for (let c = 0; c < shape[r].length; c++) {
+                    if (shape[r][c]) {
+                        const targetR = startR + r;
+                        const targetC = startC + c;
+                        if (targetR >= BOARD_SIZE || targetC >= BOARD_SIZE || board[targetR][targetC] !== 0) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+
+        function placePiece(shape, startR, startC, color) {
+            shape.forEach((row, r) => {
+                row.forEach((cell, c) => {
+                    if (cell) {
+                        board[startR + r][startC + c] = color;
+                        const cellElement = document.querySelector(`[data-row="${startR+r}"][data-col="${startC+c}"]`);
+                        cellElement.classList.add(`color-${color}`, 'filled');
+                    }
+                });
+            });
+        }
+
+        function checkLines() {
+            let linesCleared = 0;
+            // Cek Baris
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                if (board[r].every(cell => cell !== 0)) {
+                    clearRow(r);
+                    linesCleared++;
+                }
+            }
+            // Cek Kolom
+            for (let c = 0; c < BOARD_SIZE; c++) {
+                let columnFilled = true;
+                for (let r = 0; r < BOARD_SIZE; r++) {
+                    if (board[r][c] === 0) columnFilled = false;
+                }
+                if (columnFilled) {
+                    clearCol(c);
+                    linesCleared++;
+                }
+            }
+
+            if (linesCleared > 0) {
+                score += linesCleared * 100;
+                scoreElement.innerText = score;
+                playSound(880, 'square', 0.3);
+            }
+        }
+
+        function clearRow(r) {
+            for (let c = 0; c < BOARD_SIZE; c++) {
+                board[r][c] = 0;
+                const cell = document.querySelector(`[data-row="${r}"][data-col="${c}"]`);
+                cell.className = 'cell';
+            }
+        }
+
+        function clearCol(c) {
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                board[r][c] = 0;
+                const cell = document.querySelector(`[data-row="${r}"][data-col="${c}"]`);
+                cell.className = 'cell';
+            }
+        }
+
+        function isGameOver() {
+            const pieces = document.querySelectorAll('.piece');
+            // Jika tidak ada tempat untuk sisa bidak yang ada di bawah
+            // (Logika sederhana: cek apakah ada satu pun bidak yang bisa ditaruh)
+            return false; // Untuk demo, game berlanjut. Bisa diperdalam logic-nya.
+        }
+
+        function resetGame() {
+            location.reload();
+        }
+
+        initBoard();
+        spawnPieces();
+    </script>
+</body>
+</html>
